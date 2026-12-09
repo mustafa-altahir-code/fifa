@@ -330,7 +330,7 @@ function renderAdminResponsesTable(questions, responses) {
       <td class="py-2 px-2 font-num text-slate-500">${idx + 1}</td>
       <td class="py-2 px-2">
         <div class="font-bold text-white">${escapeHtml(r.display_name)}</div>
-        <div class="text-[10px] text-slate-500">@${escapeHtml(r.username)}</div>
+        <div class="text-[10px] text-slate-400" dir="ltr">${escapeHtml(r.email || r.username)}</div>
       </td>
       <td class="py-2 px-2 text-[11px] text-slate-300 max-w-xs">${summaryParts.join(' · ')}</td>
       <td class="py-2 px-2 text-[11px] text-slate-400">${new Date(r.updated_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}</td>
@@ -367,7 +367,7 @@ function renderUsersTable() {
     tr.innerHTML = `
       <td class="py-2.5 px-3 font-num text-slate-500">${idx + 1}</td>
       <td class="py-2.5 px-3 font-bold text-white">${escapeHtml(u.display_name)}</td>
-      <td class="py-2.5 px-3 text-slate-300">@${escapeHtml(u.username)}</td>
+      <td class="py-2.5 px-3 text-slate-300" dir="ltr">${escapeHtml(u.email || u.username)}</td>
       <td class="py-2.5 px-3 text-slate-400">${new Date(u.created_at).toLocaleDateString('ar-EG')}</td>
       <td class="py-2.5 px-3 text-center">
         <button class="del-user-btn px-2 py-1 rounded bg-rose-950/50 text-rose-300 border border-rose-800/40" data-uid="${u.id}">حذف</button>
@@ -431,10 +431,10 @@ btnDeleteSurvey.addEventListener('click', async () => {
 btnExportCsv.addEventListener('click', () => {
   if (!selectedSurveyPayload) return;
   const { survey, responses } = selectedSurveyPayload;
-  const headers = ['الاسم الظاهر', 'اسم المستخدم', 'الوقت', ...survey.questions.map(q => q.title)];
+  const headers = ['الاسم بالكامل', 'البريد الإلكتروني', 'الوقت', ...survey.questions.map(q => q.title)];
   const rows = (responses || []).map(r => [
     r.display_name,
-    r.username,
+    r.email || r.username,
     new Date(r.updated_at).toISOString(),
     ...survey.questions.map(q => {
       const v = r.answers[q.id];

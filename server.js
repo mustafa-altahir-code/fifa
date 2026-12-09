@@ -24,6 +24,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     username TEXT NOT NULL UNIQUE,
     display_name TEXT NOT NULL,
+    email TEXT,
     password_hash TEXT NOT NULL,
     password_salt TEXT NOT NULL,
     created_at INTEGER NOT NULL
@@ -76,6 +77,12 @@ db.exec(`
     timestamp INTEGER NOT NULL
   );
 `);
+
+// Safe migration: ensure email column exists on older databases
+const userCols = db.prepare('PRAGMA table_info(users)').all();
+if (!userCols.some(c => c.name === 'email')) {
+  db.exec('ALTER TABLE users ADD COLUMN email TEXT');
+}
 
 // Security helpers
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
@@ -179,7 +186,7 @@ function getUserFromRequest(req) {
     if (session) db.prepare('DELETE FROM user_sessions WHERE token = ?').run(token);
     return null;
   }
-  const user = db.prepare('SELECT id, username, display_name, created_at FROM users WHERE id = ?').get(session.user_id);
+  const user = db.prepare('SELECT id, username, display_name, email, created_at FROM users WHERE id = ?').get(session.user_id);
   return user || null;
 }
 
@@ -315,7 +322,7 @@ function buildSurveyPayload(surveyId, { user = null, isAdmin = false } = {}) {
   const questions = JSON.parse(survey.questions_json);
 
   const responseRows = db.prepare(`
-    SELECT r.*, u.display_name, u.username
+    SELECT r.*, u.display_name, u.username, u.email
     FROM responses r
     JOIN users u ON r.user_id = u.id
     WHERE r.survey_id = ?
@@ -327,6 +334,7 @@ function buildSurveyPayload(surveyId, { user = null, isAdmin = false } = {}) {
     user_id: r.user_id,
     username: r.username,
     display_name: r.display_name,
+    email: r.email || '',
     answers: JSON.parse(r.answers_json),
     submitted_at: r.submitted_at,
     updated_at: r.updated_at
@@ -433,23 +441,30 @@ setInterval(() => {
 // ==================== USER AUTH ROUTES ====================
 
 app.post('/api/auth/register', (req, res) => {
-  const username = String(req.body.username || '').trim();
-  const displayName = String(req.body.displayName || username).trim();
+  const fullName = String(req.body.fullName || req.body.displayName || '').trim();
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const rawUsername = String(req.body.username || '').trim();
   const password = String(req.body.password || '');
 
-  if (username.length < 3) {
-    return res.status(400).json({ error: 'اسم المستخدم يجب أن يكون 3 أحرف على الأقل' });
+  if (fullName.length < 3) {
+    return res.status(400).json({ error: 'يرجى كتابة الاسم بالكامل (3 أحرف على الأقل)' });
   }
-  if (displayName.length < 2) {
-    return res.status(400).json({ error: 'الاسم الظاهر يجب أن يكون حرفين على الأقل' });
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRegex.test(email)) {
+    return res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح' });
   }
   if (password.length < 4) {
     return res.status(400).json({ error: 'كلمة المرور يجب أن تكون 4 خانات على الأقل' });
   }
 
-  const existing = db.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').get(username);
-  if (existing) {
-    return res.status(409).json({ error: 'اسم المستخدم مسجل بالفعل، اختر اسمًا آخر أو سجّل الدخول' });
+  const existingEmail = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').get(email);
+  if (existingEmail) {
+    return res.status(409).json({ error: 'هذا البريد الإلكتروني مسجل بالفعل، سجّل الدخول مباشرة' });
+  }
+
+  let username = rawUsername || email;
+  if (db.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').get(username)) {
+    username = `${email.split('@')[0]}_${crypto.randomBytes(2).toString('hex')}`;
   }
 
   const userId = 'u_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex');
@@ -457,9 +472,9 @@ app.post('/api/auth/register', (req, res) => {
   const now = Date.now();
 
   db.prepare(`
-    INSERT INTO users (id, username, display_name, password_hash, password_salt, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(userId, username, displayName, hash, salt, now);
+    INSERT INTO users (id, username, display_name, email, password_hash, password_salt, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(userId, username, fullName, email, hash, salt, now);
 
   const token = generateToken();
   const expiresAt = now + 30 * 24 * 60 * 60 * 1000;
@@ -467,21 +482,21 @@ app.post('/api/auth/register', (req, res) => {
 
   res.json({
     token,
-    user: { id: userId, username, display_name: displayName, created_at: now }
+    user: { id: userId, username, display_name: fullName, email, created_at: now }
   });
 });
 
 app.post('/api/auth/login', (req, res) => {
-  const username = String(req.body.username || '').trim();
+  const identifier = String(req.body.email || req.body.username || '').trim();
   const password = String(req.body.password || '');
 
-  if (!username || !password) {
-    return res.status(400).json({ error: 'يرجى إدخال اسم المستخدم وكلمة المرور' });
+  if (!identifier || !password) {
+    return res.status(400).json({ error: 'يرجى إدخال البريد الإلكتروني وكلمة المرور' });
   }
 
-  const user = db.prepare('SELECT * FROM users WHERE LOWER(username) = LOWER(?)').get(username);
+  const user = db.prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?)').get(identifier, identifier);
   if (!user || !verifyPassword(password, user.password_salt, user.password_hash)) {
-    return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور غير صحيحة' });
+    return res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' });
   }
 
   const token = generateToken();
@@ -491,7 +506,7 @@ app.post('/api/auth/login', (req, res) => {
 
   res.json({
     token,
-    user: { id: user.id, username: user.username, display_name: user.display_name, created_at: user.created_at }
+    user: { id: user.id, username: user.username, display_name: user.display_name, email: user.email || '', created_at: user.created_at }
   });
 });
 
@@ -609,7 +624,7 @@ app.post('/api/admin/verify', (req, res) => {
 
 app.get('/api/admin/surveys', adminAuth, (req, res) => {
   const surveys = getSurveysList();
-  const users = db.prepare('SELECT id, username, display_name, created_at FROM users ORDER BY created_at DESC').all();
+  const users = db.prepare('SELECT id, username, display_name, email, created_at FROM users ORDER BY created_at DESC').all();
   res.json({ surveys, users });
 });
 

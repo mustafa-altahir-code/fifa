@@ -45,10 +45,10 @@ const userAuthModal = document.getElementById('userAuthModal');
 const closeUserAuthBtn = document.getElementById('closeUserAuthBtn');
 const tabLoginBtn = document.getElementById('tabLoginBtn');
 const tabRegisterBtn = document.getElementById('tabRegisterBtn');
-const displayNameGroup = document.getElementById('displayNameGroup');
+const fullNameGroup = document.getElementById('fullNameGroup');
 const userAuthForm = document.getElementById('userAuthForm');
-const authUsername = document.getElementById('authUsername');
-const authDisplayName = document.getElementById('authDisplayName');
+const authFullName = document.getElementById('authFullName');
+const authEmail = document.getElementById('authEmail');
 const authPassword = document.getElementById('authPassword');
 const authErrorMsg = document.getElementById('authErrorMsg');
 const authSubmitBtn = document.getElementById('authSubmitBtn');
@@ -168,12 +168,14 @@ function openAuthModal(mode = 'login') {
   if (mode === 'login') {
     tabLoginBtn.className = 'py-2 rounded-lg font-black bg-emerald-500/20 text-emerald-400 transition';
     tabRegisterBtn.className = 'py-2 rounded-lg font-bold text-slate-400 hover:text-white transition';
-    displayNameGroup.classList.add('hidden');
+    fullNameGroup.classList.add('hidden');
+    authFullName.required = false;
     authSubmitBtn.textContent = 'تسجيل الدخول';
   } else {
     tabRegisterBtn.className = 'py-2 rounded-lg font-black bg-emerald-500/20 text-emerald-400 transition';
     tabLoginBtn.className = 'py-2 rounded-lg font-bold text-slate-400 hover:text-white transition';
-    displayNameGroup.classList.remove('hidden');
+    fullNameGroup.classList.remove('hidden');
+    authFullName.required = true;
     authSubmitBtn.textContent = 'إنشاء حساب والدخول';
   }
   userAuthModal.classList.remove('hidden');
@@ -188,12 +190,12 @@ tabRegisterBtn.addEventListener('click', () => openAuthModal('register'));
 userAuthForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   authErrorMsg.classList.add('hidden');
-  const username = authUsername.value.trim();
-  const displayName = authDisplayName.value.trim();
+  const fullName = authFullName.value.trim();
+  const email = authEmail.value.trim();
   const password = authPassword.value;
 
   const endpoint = authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
-  const payload = authMode === 'login' ? { username, password } : { username, displayName: displayName || username, password };
+  const payload = authMode === 'login' ? { email, password } : { fullName, email, password };
 
   try {
     const res = await fetch(endpoint, {

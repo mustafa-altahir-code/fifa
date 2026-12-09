@@ -1,10 +1,10 @@
 services:
   - type: web
-    name: survey-hub
+    name: match-booking
     env: node
     plan: free
     buildCommand: npm install
     startCommand: node server.js
     envVars:
       - key: ADMIN_PIN
-        value: "909099"
+        value: "309030"
