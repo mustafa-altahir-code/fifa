@@ -1,7 +1,7 @@
 {
-  "name": "fifa-tournament-app",
+  "name": "survey-hub-app",
   "version": "1.0.0",
-  "description": "FIFA Tournament Public Page & Admin System",
+  "description": "Real-time Survey & Polling Platform with Admin & User Accounts",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

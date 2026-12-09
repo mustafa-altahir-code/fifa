@@ -1,10 +1,10 @@
 services:
   - type: web
-    name: fifa-tournament
+    name: survey-hub
     env: node
     plan: free
     buildCommand: npm install
     startCommand: node server.js
     envVars:
       - key: ADMIN_PIN
-        value: "2013"
+        value: "909099"

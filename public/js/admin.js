@@ -1,16 +1,20 @@
-// Admin Dashboard Logic
+// Admin Survey Builder & Analytics Dashboard
 let socket;
-let currentTournamentId = 'fifa-night-04';
-let adminPin = localStorage.getItem('fifa_admin_pin') || '';
-let tournamentData = null;
-let currentEditingMatch = null;
-let teamsCatalog = { clubs: [], national: [] };
+let adminToken = localStorage.getItem('survey_admin_token') || '';
+let adminSurveys = [];
+let adminUsers = [];
+let selectedSurveyId = null;
+let selectedSurveyPayload = null;
+let editingSurveyId = null;
+let builderQuestions = [];
 
-// Path segment
-const pathSegments = window.location.pathname.split('/').filter(Boolean);
-if (pathSegments.length >= 2 && pathSegments[0] === 'admin') {
-  currentTournamentId = pathSegments[1];
-}
+const Q_TYPE_NAMES = {
+  single_choice: 'اختيار واحد',
+  multiple_choice: 'اختيار متعدد',
+  yes_no: 'نعم / لا',
+  rating: 'تقييم / مقياس',
+  text: 'نص مفتوح'
+};
 
 // Elements
 const loginModal = document.getElementById('loginModal');
@@ -18,469 +22,708 @@ const adminPinInput = document.getElementById('adminPinInput');
 const submitPinBtn = document.getElementById('submitPinBtn');
 const pinErrorMsg = document.getElementById('pinErrorMsg');
 const adminMainContent = document.getElementById('adminMainContent');
-const publicViewLink = document.getElementById('publicViewLink');
+const adminLogoutBtn = document.getElementById('adminLogoutBtn');
 
-const adminStatusBadge = document.getElementById('adminStatusBadge');
-const adminStatsText = document.getElementById('adminStatsText');
-const btnApproveList = document.getElementById('btnApproveList');
-const btnExecuteDraw = document.getElementById('btnExecuteDraw');
-const btnRedraw = document.getElementById('btnRedraw');
-const btnResetTournament = document.getElementById('btnResetTournament');
+const navSurveysTab = document.getElementById('navSurveysTab');
+const navUsersTab = document.getElementById('navUsersTab');
+const usersCountBadge = document.getElementById('usersCountBadge');
+const surveysAdminSection = document.getElementById('surveysAdminSection');
+const usersAdminSection = document.getElementById('usersAdminSection');
 
-const settingName = document.getElementById('settingName');
-const settingVersion = document.getElementById('settingVersion');
-const settingMax = document.getElementById('settingMax');
-const settingAllowed = document.getElementById('settingAllowed');
-const btnSaveSettings = document.getElementById('btnSaveSettings');
+const adminSurveysList = document.getElementById('adminSurveysList');
+const noSurveySelectedBox = document.getElementById('noSurveySelectedBox');
+const selectedSurveyPanel = document.getElementById('selectedSurveyPanel');
+const admDetailStatus = document.getElementById('admDetailStatus');
+const admDetailDuration = document.getElementById('admDetailDuration');
+const admDetailTitle = document.getElementById('admDetailTitle');
+const admDetailDesc = document.getElementById('admDetailDesc');
+const admTotalResponses = document.getElementById('admTotalResponses');
+const admAnalyticsList = document.getElementById('admAnalyticsList');
+const admResponsesTbody = document.getElementById('admResponsesTbody');
+const adminUsersTbody = document.getElementById('adminUsersTbody');
 
-const manualPlayerName = document.getElementById('manualPlayerName');
-const manualTeamSelect = document.getElementById('manualTeamSelect');
-const btnAddManualParticipant = document.getElementById('btnAddManualParticipant');
+// Action buttons
+const openNewSurveyBtn = document.getElementById('openNewSurveyBtn');
+const btnCopyShareLink = document.getElementById('btnCopyShareLink');
+const btnEditSurvey = document.getElementById('btnEditSurvey');
+const btnToggleClose = document.getElementById('btnToggleClose');
+const btnExtend24h = document.getElementById('btnExtend24h');
+const btnExportCsv = document.getElementById('btnExportCsv');
+const btnDeleteSurvey = document.getElementById('btnDeleteSurvey');
 
-const adminParticipantsCount = document.getElementById('adminParticipantsCount');
-const adminParticipantsTbody = document.getElementById('adminParticipantsTbody');
-const adminMatchesList = document.getElementById('adminMatchesList');
+// Builder Modal
+const builderModal = document.getElementById('builderModal');
+const builderModalTitle = document.getElementById('builderModalTitle');
+const closeBuilderBtn = document.getElementById('closeBuilderBtn');
+const cancelBuilderBtn = document.getElementById('cancelBuilderBtn');
+const saveBuilderBtn = document.getElementById('saveBuilderBtn');
+const templatesBar = document.getElementById('templatesBar');
+const bTitle = document.getElementById('bTitle');
+const bType = document.getElementById('bType');
+const bDesc = document.getElementById('bDesc');
+const bDurationPreset = document.getElementById('bDurationPreset');
+const bDurationLabel = document.getElementById('bDurationLabel');
+const bCustomEndWrapper = document.getElementById('bCustomEndWrapper');
+const bCustomEndInput = document.getElementById('bCustomEndInput');
+const bResultsVisibility = document.getElementById('bResultsVisibility');
+const bAllowEdit = document.getElementById('bAllowEdit');
+const bAnonymous = document.getElementById('bAnonymous');
+const builderQuestionsList = document.getElementById('builderQuestionsList');
+const builderErrorMsg = document.getElementById('builderErrorMsg');
 
-// Score Modal Elements
-const scoreModal = document.getElementById('scoreModal');
-const scoreModalTitle = document.getElementById('scoreModalTitle');
-const scoreModalP1Name = document.getElementById('scoreModalP1Name');
-const scoreModalP1Team = document.getElementById('scoreModalP1Team');
-const scoreModalP1Input = document.getElementById('scoreModalP1Input');
-const scoreModalP2Name = document.getElementById('scoreModalP2Name');
-const scoreModalP2Team = document.getElementById('scoreModalP2Team');
-const scoreModalP2Input = document.getElementById('scoreModalP2Input');
-const saveScoreBtn = document.getElementById('saveScoreBtn');
-const closeScoreModalBtn = document.getElementById('closeScoreModalBtn');
-const cancelScoreBtn = document.getElementById('cancelScoreBtn');
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
-publicViewLink.href = `/t/${currentTournamentId}`;
+function adminHeaders() {
+  return {
+    'Content-Type': 'application/json',
+    'x-admin-token': adminToken
+  };
+}
 
-// Verify Pin
+// ==================== AUTH ====================
+
 async function verifyPin(pin) {
+  pinErrorMsg.classList.add('hidden');
   try {
     const res = await fetch('/api/admin/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pin })
     });
-    if (res.ok) {
-      adminPin = pin;
-      localStorage.setItem('fifa_admin_pin', pin);
-      loginModal.classList.add('hidden');
-      adminMainContent.classList.remove('hidden');
-      initAdminSocket();
-      loadAdminData();
-      loadTeamsCatalog();
+    const data = await res.json();
+    if (res.ok && data.token) {
+      adminToken = data.token;
+      localStorage.setItem('survey_admin_token', adminToken);
+      onAdminAuthenticated();
     } else {
       pinErrorMsg.classList.remove('hidden');
     }
-  } catch (err) {
-    pinErrorMsg.textContent = 'خطأ في الاتصال';
+  } catch (e) {
+    pinErrorMsg.textContent = 'خطأ في الاتصال بالخادم';
     pinErrorMsg.classList.remove('hidden');
   }
 }
 
-submitPinBtn.addEventListener('click', () => {
-  verifyPin(adminPinInput.value.trim());
-});
-adminPinInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') verifyPin(adminPinInput.value.trim());
-});
-
-// Auto login if pin saved
-if (adminPin) {
-  verifyPin(adminPin);
+async function checkStoredAdminToken() {
+  if (!adminToken) return;
+  const res = await fetch('/api/admin/surveys', { headers: { 'x-admin-token': adminToken } });
+  if (res.ok) {
+    const data = await res.json();
+    onAdminAuthenticated(data);
+  } else {
+    adminToken = '';
+    localStorage.removeItem('survey_admin_token');
+  }
 }
 
-// Socket
-function initAdminSocket() {
-  socket = io();
-  socket.on('connect', () => {
-    socket.emit('join:admin', { tournamentId: currentTournamentId, pin: adminPin });
-  });
-
-  socket.on('admin:update', (data) => {
-    tournamentData = data;
-    renderAdmin(data);
-  });
-
-  socket.on('admin:error', (msg) => {
-    alert(msg);
-  });
-}
-
-// Load Data
-async function loadAdminData() {
-  try {
-    const res = await fetch(`/api/admin/tournament/${currentTournamentId}`, {
-      headers: { 'x-admin-pin': adminPin }
-    });
-    if (res.ok) {
-      tournamentData = await res.json();
-      renderAdmin(tournamentData);
+function onAdminAuthenticated(initialData = null) {
+  loginModal.classList.add('hidden');
+  adminMainContent.classList.remove('hidden');
+  adminLogoutBtn.classList.remove('hidden');
+  initSocket();
+  if (initialData) {
+    adminSurveys = initialData.surveys || [];
+    adminUsers = initialData.users || [];
+    renderSurveysSidebar();
+    renderUsersTable();
+    if (!selectedSurveyId && adminSurveys.length > 0) {
+      selectSurvey(adminSurveys[0].id);
     }
-  } catch (e) {
-    console.error(e);
+  } else {
+    loadAdminOverview();
   }
 }
 
-async function loadTeamsCatalog() {
-  try {
-    const res = await fetch(`/api/teams/${currentTournamentId}`);
-    if (res.ok) {
-      const data = await res.json();
-      teamsCatalog = data.catalog || { clubs: [], national: [] };
-      populateManualTeamSelect();
-    }
-  } catch (e) {
-    console.error(e);
+submitPinBtn.addEventListener('click', () => verifyPin(adminPinInput.value.trim()));
+adminPinInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') verifyPin(adminPinInput.value.trim()); });
+adminLogoutBtn.addEventListener('click', () => {
+  adminToken = '';
+  localStorage.removeItem('survey_admin_token');
+  location.reload();
+});
+
+// ==================== TABS ====================
+
+navSurveysTab.addEventListener('click', () => {
+  navSurveysTab.className = 'px-4 py-2 rounded-lg font-black bg-emerald-500/20 text-emerald-400 transition';
+  navUsersTab.className = 'px-4 py-2 rounded-lg font-bold text-slate-400 hover:text-white transition';
+  surveysAdminSection.classList.remove('hidden');
+  usersAdminSection.classList.add('hidden');
+});
+
+navUsersTab.addEventListener('click', () => {
+  navUsersTab.className = 'px-4 py-2 rounded-lg font-black bg-emerald-500/20 text-emerald-400 transition';
+  navSurveysTab.className = 'px-4 py-2 rounded-lg font-bold text-slate-400 hover:text-white transition';
+  usersAdminSection.classList.remove('hidden');
+  surveysAdminSection.classList.add('hidden');
+});
+
+// ==================== DATA LOADING ====================
+
+async function loadAdminOverview() {
+  const res = await fetch('/api/admin/surveys', { headers: { 'x-admin-token': adminToken } });
+  if (!res.ok) return;
+  const data = await res.json();
+  adminSurveys = data.surveys || [];
+  adminUsers = data.users || [];
+  renderSurveysSidebar();
+  renderUsersTable();
+
+  if (selectedSurveyId && adminSurveys.some(s => s.id === selectedSurveyId)) {
+    loadSelectedSurvey(selectedSurveyId);
+  } else if (adminSurveys.length > 0) {
+    selectSurvey(adminSurveys[0].id);
+  } else {
+    selectedSurveyId = null;
+    selectedSurveyPanel.classList.add('hidden');
+    noSurveySelectedBox.classList.remove('hidden');
   }
 }
 
-function populateManualTeamSelect() {
-  manualTeamSelect.innerHTML = '<option value="">-- اختر فريقاً --</option>';
-  const taken = (tournamentData && tournamentData.participants) 
-    ? tournamentData.participants.map(p => p.team_id) 
-    : [];
-
-  const addOption = (item, type) => {
-    const opt = document.createElement('option');
-    opt.value = item.id;
-    opt.dataset.name = item.name;
-    opt.dataset.type = type;
-    opt.dataset.badge = type === 'national' ? item.flag : item.logo;
-    const isTaken = taken.includes(item.id);
-    opt.disabled = isTaken;
-    opt.textContent = `${item.name} (${item.nameEn}) ${isTaken ? '[محجوز]' : ''}`;
-    manualTeamSelect.appendChild(opt);
-  };
-
-  teamsCatalog.clubs.forEach(c => addOption(c, 'club'));
-  teamsCatalog.national.forEach(n => addOption(n, 'national'));
-}
-
-// Render Admin State
-function renderAdmin(data) {
-  if (!data || !data.tournament) return;
-  const { tournament, participants, stats, matches } = data;
-
-  // Settings inputs
-  settingName.value = tournament.name;
-  settingVersion.value = tournament.game_version;
-  settingMax.value = tournament.max_participants;
-  settingAllowed.value = tournament.allowed_teams;
-
-  // Stats Text
-  adminStatsText.textContent = `(${stats.registered} من أصل ${stats.max} لاعبين)`;
-  adminParticipantsCount.textContent = stats.registered;
-
-  // Workflow status
-  btnApproveList.disabled = true;
-  btnExecuteDraw.disabled = true;
-  btnRedraw.disabled = true;
-
-  switch (tournament.status) {
-    case 'registration_open':
-      adminStatusBadge.className = 'px-3.5 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 bg-emerald-500/20 text-emerald-400 border border-emerald-500/40';
-      adminStatusBadge.textContent = '1. التسجيل مفتوح';
-      break;
-
-    case 'registration_full':
-      adminStatusBadge.className = 'px-3.5 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 bg-amber-500/20 text-amber-300 border border-amber-500/40';
-      adminStatusBadge.textContent = '2. اكتمل العدد (جاهز للاعتماد)';
-      btnApproveList.disabled = false;
-      break;
-
-    case 'waiting_draw':
-      adminStatusBadge.className = 'px-3.5 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 bg-cyan-500/20 text-cyan-300 border border-cyan-500/40';
-      adminStatusBadge.textContent = '3. تم اعتماد القائمة (جاهز للقرعة)';
-      btnExecuteDraw.disabled = false;
-      break;
-
-    case 'started':
-      adminStatusBadge.className = 'px-3.5 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 bg-purple-500/20 text-purple-300 border border-purple-500/40';
-      adminStatusBadge.textContent = '4. البطولة جارية';
-      // Redraw allowed only if no matches have scores yet
-      const anyScored = matches && matches.some(m => m.status === 'completed' || m.score1 !== null);
-      btnRedraw.disabled = anyScored;
-      break;
-
-    case 'completed':
-      adminStatusBadge.className = 'px-3.5 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 bg-amber-500/20 text-amber-300 border border-amber-500/40';
-      adminStatusBadge.textContent = '5. البطولة مكتملة (تتويج البطل)';
-      break;
+function renderSurveysSidebar() {
+  adminSurveysList.innerHTML = '';
+  if (adminSurveys.length === 0) {
+    adminSurveysList.innerHTML = '<div class="text-xs text-slate-500 p-4 glass-card rounded-xl">لا توجد استبيانات بعد</div>';
+    return;
   }
 
-  // Participants Table
-  renderParticipantsTable(participants);
+  adminSurveys.forEach(s => {
+    const isSel = s.id === selectedSurveyId;
+    const statusMap = {
+      active: { txt: 'نشط', cls: 'text-emerald-400 bg-emerald-500/15' },
+      expired: { txt: 'منتهي', cls: 'text-amber-300 bg-amber-500/15' },
+      closed: { txt: 'مغلق', cls: 'text-rose-300 bg-rose-500/15' }
+    };
+    const st = statusMap[s.status] || statusMap.closed;
 
-  // Matches list
-  renderMatchesList(matches);
+    const item = document.createElement('div');
+    item.className = `glass-card rounded-xl p-3.5 cursor-pointer border transition ${isSel ? 'border-emerald-500 bg-emerald-500/10' : 'border-slate-800 hover:border-slate-600'}`;
+    item.innerHTML = `
+      <div class="flex items-center justify-between gap-2 mb-1">
+        <span class="text-[10px] font-black px-2 py-0.5 rounded-md ${st.cls}">${st.txt}</span>
+        <span class="text-[11px] font-num text-slate-400">${s.totalResponses} إجابة</span>
+      </div>
+      <div class="font-bold text-sm text-white truncate">${escapeHtml(s.title)}</div>
+      <div class="text-[11px] text-slate-400 mt-1">المدة: ${escapeHtml(s.duration_label)}</div>
+    `;
+    item.addEventListener('click', () => selectSurvey(s.id));
+    adminSurveysList.appendChild(item);
+  });
+}
 
-  // Refresh select
-  populateManualTeamSelect();
+function selectSurvey(surveyId) {
+  selectedSurveyId = surveyId;
+  renderSurveysSidebar();
+  if (socket && socket.connected) {
+    socket.emit('join:admin', { surveyId, token: adminToken });
+  }
+  loadSelectedSurvey(surveyId);
+}
 
+async function loadSelectedSurvey(surveyId) {
+  const res = await fetch(`/api/admin/surveys/${surveyId}`, { headers: { 'x-admin-token': adminToken } });
+  if (!res.ok) return;
+  const payload = await res.json();
+  renderSelectedSurvey(payload);
+}
+
+function renderSelectedSurvey(payload) {
+  selectedSurveyPayload = payload;
+  const { survey, totalResponses, analytics, responses } = payload;
+
+  noSurveySelectedBox.classList.add('hidden');
+  selectedSurveyPanel.classList.remove('hidden');
+
+  admDetailTitle.textContent = survey.title;
+  admDetailDesc.textContent = survey.description || 'بدون وصف';
+  admTotalResponses.textContent = totalResponses;
+
+  if (survey.status === 'active') {
+    admDetailStatus.className = 'px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-500/20 text-emerald-400';
+    admDetailStatus.textContent = 'نشط ومفتوح';
+    btnToggleClose.innerHTML = '<i data-lucide="lock" class="w-3.5 h-3.5"></i><span>إغلاق الاستبيان</span>';
+  } else if (survey.status === 'expired') {
+    admDetailStatus.className = 'px-2.5 py-0.5 rounded-full text-xs font-black bg-amber-500/20 text-amber-300';
+    admDetailStatus.textContent = 'منتهي المدة';
+    btnToggleClose.innerHTML = '<i data-lucide="unlock" class="w-3.5 h-3.5"></i><span>إعادة فتح (+24س)</span>';
+  } else {
+    admDetailStatus.className = 'px-2.5 py-0.5 rounded-full text-xs font-black bg-rose-500/20 text-rose-300';
+    admDetailStatus.textContent = 'مغلق يدويًا';
+    btnToggleClose.innerHTML = '<i data-lucide="unlock" class="w-3.5 h-3.5"></i><span>إعادة فتح</span>';
+  }
+
+  admDetailDuration.textContent = survey.ends_at
+    ? `المدة: ${survey.duration_label} (ينتهي ${new Date(survey.ends_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })})`
+    : `المدة: ${survey.duration_label}`;
+
+  renderAdminAnalytics(analytics);
+  renderAdminResponsesTable(survey.questions, responses || []);
   if (window.lucide) lucide.createIcons();
 }
 
-// Participants Table
-function renderParticipantsTable(list) {
-  adminParticipantsTbody.innerHTML = '';
-  if (!list || list.length === 0) {
-    adminParticipantsTbody.innerHTML = `<tr><td colspan="6" class="text-center py-6 text-slate-500">لا يوجد مشاركون مسجلون حاليًا</td></tr>`;
-    return;
-  }
-
-  list.forEach((p, idx) => {
-    const tr = document.createElement('tr');
-    tr.className = 'border-b border-slate-800/60 hover:bg-slate-900/40 transition';
-
-    const dateStr = new Date(p.registered_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
-
-    tr.innerHTML = `
-      <td class="py-2.5 px-3 font-gaming text-slate-500">${idx + 1}</td>
-      <td class="py-2.5 px-3 font-bold text-white">${p.player_name}</td>
-      <td class="py-2.5 px-3 text-slate-300 flex items-center gap-1.5">
-        ${p.team_badge ? (p.team_badge.startsWith('http') ? `<img src="${p.team_badge}" class="w-4 h-4 object-contain inline">` : `<span>${p.team_badge}</span>`) : ''}
-        <span>${p.team_name}</span>
-      </td>
-      <td class="py-2.5 px-3 text-slate-400">${p.team_type === 'national' ? 'منتخب' : 'نادي'}</td>
-      <td class="py-2.5 px-3 text-slate-400">${dateStr}</td>
-      <td class="py-2.5 px-3 text-center">
-        <button class="btn-remove-p p-1.5 text-rose-400 hover:text-rose-300 hover:bg-rose-950/40 rounded-lg transition" data-id="${p.id}" data-name="${p.player_name}" title="حذف المشارك">
-          <i data-lucide="trash" class="w-3.5 h-3.5"></i>
-        </button>
-      </td>
-    `;
-
-    adminParticipantsTbody.appendChild(tr);
-  });
-
-  // Attach delete events
-  document.querySelectorAll('.btn-remove-p').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const id = btn.dataset.id;
-      const name = btn.dataset.name;
-      if (confirm(`هل أنت متأكد من حذف اللاعب "${name}" من البطولة؟`)) {
-        await fetch('/api/admin/remove-participant', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-admin-pin': adminPin },
-          body: JSON.stringify({ tournamentId: currentTournamentId, participantId: id })
-        });
-      }
-    });
-  });
-}
-
-// Render Admin Matches List
-function renderMatchesList(matches) {
-  adminMatchesList.innerHTML = '';
-  if (!matches || matches.length === 0) {
-    adminMatchesList.innerHTML = `<div class="col-span-full text-center py-8 text-xs text-slate-500 bg-slate-900/30 rounded-xl border border-dashed border-slate-800">لم يتم إجراء القرعة بعد. ستظهر المباريات هنا فور إجراء القرعة.</div>`;
-    return;
-  }
-
-  matches.forEach(m => {
+function renderAdminAnalytics(analytics) {
+  admAnalyticsList.innerHTML = '';
+  (analytics.questionStats || []).forEach((stat, idx) => {
     const card = document.createElement('div');
-    card.className = 'gaming-card p-3 rounded-xl border border-slate-800 hover:border-emerald-500/50 cursor-pointer transition flex flex-col justify-between';
-
-    const isDone = m.status === 'completed';
-    const hasPlayers = m.player1_id && m.player2_id;
-
-    card.innerHTML = `
-      <div>
-        <div class="flex items-center justify-between text-[11px] text-slate-400 mb-2 border-b border-slate-800/80 pb-1">
-          <span class="font-bold text-emerald-400">${m.round_name}</span>
-          <span class="text-[10px] px-1.5 py-0.5 rounded ${isDone ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800 text-slate-400'}">
-            ${isDone ? 'منتهية' : (hasPlayers ? 'جاهزة للعب' : 'بانتظار التأهل')}
-          </span>
-        </div>
-
-        <div class="space-y-1.5 text-xs">
-          <div class="flex items-center justify-between ${m.winner_id === m.player1_id ? 'text-emerald-400 font-bold' : 'text-slate-200'}">
-            <span class="truncate">${m.p1_name || 'بانتظار المتأهل'}</span>
-            <span class="font-gaming font-bold bg-slate-900 px-1.5 py-0.5 rounded">${m.score1 !== null ? m.score1 : '-'}</span>
-          </div>
-          <div class="flex items-center justify-between ${m.winner_id === m.player2_id ? 'text-emerald-400 font-bold' : 'text-slate-200'}">
-            <span class="truncate">${m.p2_name || 'بانتظار المتأهل'}</span>
-            <span class="font-gaming font-bold bg-slate-900 px-1.5 py-0.5 rounded">${m.score2 !== null ? m.score2 : '-'}</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="mt-3 pt-2 border-t border-slate-800/80 text-[10px] text-center text-slate-400 font-bold">
-        ${hasPlayers ? 'انقر لتسجيل النتيجة ✏️' : 'غير مكتملة الأطراف'}
+    card.className = 'glass-card rounded-xl p-4 space-y-2.5';
+    let html = `
+      <div class="flex items-center justify-between text-xs">
+        <span class="font-bold text-white">${idx + 1}. ${escapeHtml(stat.title)}</span>
+        <span class="text-slate-400">${stat.totalAnswered} إجابة</span>
       </div>
     `;
 
-    if (hasPlayers) {
-      card.addEventListener('click', () => openScoreModal(m));
+    if (stat.type === 'single_choice' || stat.type === 'multiple_choice' || stat.type === 'yes_no') {
+      html += '<div class="space-y-1.5">';
+      (stat.breakdown || []).forEach(b => {
+        html += `
+          <div class="text-xs space-y-0.5">
+            <div class="flex justify-between">
+              <span class="text-slate-300">${escapeHtml(b.label)}</span>
+              <span class="font-num text-emerald-400 font-bold">${b.percentage}% (${b.count})</span>
+            </div>
+            <div class="h-2 bg-slate-800 rounded-full overflow-hidden">
+              <div class="h-full bg-emerald-500 rounded-full" style="width:${b.percentage}%"></div>
+            </div>
+          </div>
+        `;
+      });
+      html += '</div>';
+    } else if (stat.type === 'rating') {
+      html += `<div class="text-xs font-bold text-amber-300">المتوسط: <span class="font-num text-base">${stat.average}</span> / ${stat.scaleMax}</div>`;
+    } else if (stat.type === 'text') {
+      const texts = stat.texts || [];
+      html += texts.length
+        ? `<div class="space-y-1.5 max-h-40 overflow-y-auto">${texts.map(t => `<div class="bg-slate-900 p-2 rounded-lg text-xs text-slate-300 border border-slate-800"><b>${escapeHtml(t.author)}:</b> ${escapeHtml(t.text)}</div>`).join('')}</div>`
+        : '<div class="text-xs text-slate-500">لا توجد ردود نصية</div>';
     }
 
-    adminMatchesList.appendChild(card);
+    card.innerHTML = html;
+    admAnalyticsList.appendChild(card);
   });
 }
 
-// Open Score Modal
-function openScoreModal(match) {
-  currentEditingMatch = match;
-  scoreModalTitle.textContent = `${match.round_name} - مباراة #${match.match_order}`;
-  scoreModalP1Name.textContent = match.p1_name;
-  scoreModalP1Team.textContent = match.p1_team || '';
-  scoreModalP1Input.value = match.score1 !== null ? match.score1 : 0;
+function renderAdminResponsesTable(questions, responses) {
+  admResponsesTbody.innerHTML = '';
+  if (responses.length === 0) {
+    admResponsesTbody.innerHTML = '<tr><td colspan="5" class="text-center py-6 text-slate-500">لا توجد إجابات مسجلة بعد</td></tr>';
+    return;
+  }
 
-  scoreModalP2Name.textContent = match.p2_name;
-  scoreModalP2Team.textContent = match.p2_team || '';
-  scoreModalP2Input.value = match.score2 !== null ? match.score2 : 0;
+  responses.forEach((r, idx) => {
+    const summaryParts = questions.map(q => {
+      const ans = r.answers[q.id];
+      if (ans === undefined || ans === null) return null;
+      const formatted = Array.isArray(ans) ? ans.join('، ') : String(ans);
+      return `${q.title.slice(0, 22)}: <b>${escapeHtml(formatted)}</b>`;
+    }).filter(Boolean);
 
-  scoreModal.classList.remove('hidden');
+    const tr = document.createElement('tr');
+    tr.className = 'border-b border-slate-800/60 hover:bg-slate-900/40';
+    tr.innerHTML = `
+      <td class="py-2 px-2 font-num text-slate-500">${idx + 1}</td>
+      <td class="py-2 px-2">
+        <div class="font-bold text-white">${escapeHtml(r.display_name)}</div>
+        <div class="text-[10px] text-slate-500">@${escapeHtml(r.username)}</div>
+      </td>
+      <td class="py-2 px-2 text-[11px] text-slate-300 max-w-xs">${summaryParts.join(' · ')}</td>
+      <td class="py-2 px-2 text-[11px] text-slate-400">${new Date(r.updated_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}</td>
+      <td class="py-2 px-2 text-center">
+        <button class="del-resp-btn p-1 text-rose-400 hover:text-rose-300" data-rid="${r.id}"><i data-lucide="trash" class="w-3.5 h-3.5"></i></button>
+      </td>
+    `;
+    admResponsesTbody.appendChild(tr);
+  });
+
+  document.querySelectorAll('.del-resp-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('هل تريد حذف هذه الإجابة؟')) return;
+      await fetch(`/api/admin/surveys/${selectedSurveyId}/responses/${btn.dataset.rid}`, {
+        method: 'DELETE',
+        headers: adminHeaders()
+      });
+      loadAdminOverview();
+    });
+  });
 }
 
-closeScoreModalBtn.addEventListener('click', () => scoreModal.classList.add('hidden'));
-cancelScoreBtn.addEventListener('click', () => scoreModal.classList.add('hidden'));
-
-saveScoreBtn.addEventListener('click', async () => {
-  if (!currentEditingMatch) return;
-  const s1 = parseInt(scoreModalP1Input.value, 10);
-  const s2 = parseInt(scoreModalP2Input.value, 10);
-
-  if (isNaN(s1) || isNaN(s2)) {
-    alert('يرجى إدخال أرقام صحيحة للأهداف');
-    return;
-  }
-  if (s1 === s2) {
-    alert('لا يمكن انتهاء مباراة خروج مغلوب بالتعادل. حدد الفائز بركلات الترجيح!');
+function renderUsersTable() {
+  usersCountBadge.textContent = adminUsers.length;
+  adminUsersTbody.innerHTML = '';
+  if (adminUsers.length === 0) {
+    adminUsersTbody.innerHTML = '<tr><td colspan="5" class="text-center py-6 text-slate-500">لا يوجد مستخدمون مسجلون بعد</td></tr>';
     return;
   }
 
-  saveScoreBtn.disabled = true;
-  try {
-    const res = await fetch('/api/admin/update-match', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-admin-pin': adminPin },
-      body: JSON.stringify({
-        tournamentId: currentTournamentId,
-        matchId: currentEditingMatch.id,
-        score1: s1,
-        score2: s2,
-        status: 'completed'
-      })
+  adminUsers.forEach((u, idx) => {
+    const tr = document.createElement('tr');
+    tr.className = 'border-b border-slate-800/60';
+    tr.innerHTML = `
+      <td class="py-2.5 px-3 font-num text-slate-500">${idx + 1}</td>
+      <td class="py-2.5 px-3 font-bold text-white">${escapeHtml(u.display_name)}</td>
+      <td class="py-2.5 px-3 text-slate-300">@${escapeHtml(u.username)}</td>
+      <td class="py-2.5 px-3 text-slate-400">${new Date(u.created_at).toLocaleDateString('ar-EG')}</td>
+      <td class="py-2.5 px-3 text-center">
+        <button class="del-user-btn px-2 py-1 rounded bg-rose-950/50 text-rose-300 border border-rose-800/40" data-uid="${u.id}">حذف</button>
+      </td>
+    `;
+    adminUsersTbody.appendChild(tr);
+  });
+
+  document.querySelectorAll('.del-user-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('حذف المستخدم سيحذف جميع إجاباته أيضًا. هل أنت متأكد؟')) return;
+      await fetch(`/api/admin/users/${btn.dataset.uid}`, {
+        method: 'DELETE',
+        headers: adminHeaders()
+      });
+      loadAdminOverview();
     });
+  });
+}
 
+// ==================== SURVEY ACTIONS ====================
+
+btnCopyShareLink.addEventListener('click', () => {
+  if (!selectedSurveyId) return;
+  const link = `${window.location.origin}/s/${selectedSurveyId}`;
+  navigator.clipboard?.writeText(link);
+  alert(`تم نسخ رابط الاستبيان:\n${link}`);
+});
+
+btnToggleClose.addEventListener('click', async () => {
+  if (!selectedSurveyPayload) return;
+  const action = selectedSurveyPayload.survey.status === 'active' ? 'close' : 'reopen';
+  await fetch(`/api/admin/surveys/${selectedSurveyId}/status`, {
+    method: 'POST',
+    headers: adminHeaders(),
+    body: JSON.stringify({ action })
+  });
+  loadAdminOverview();
+});
+
+btnExtend24h.addEventListener('click', async () => {
+  if (!selectedSurveyId) return;
+  await fetch(`/api/admin/surveys/${selectedSurveyId}/status`, {
+    method: 'POST',
+    headers: adminHeaders(),
+    body: JSON.stringify({ action: 'extend_24h' })
+  });
+  loadAdminOverview();
+});
+
+btnDeleteSurvey.addEventListener('click', async () => {
+  if (!selectedSurveyId || !confirm('هل أنت متأكد من حذف الاستبيان وجميع ردوده نهائيًا؟')) return;
+  await fetch(`/api/admin/surveys/${selectedSurveyId}`, {
+    method: 'DELETE',
+    headers: adminHeaders()
+  });
+  selectedSurveyId = null;
+  loadAdminOverview();
+});
+
+btnExportCsv.addEventListener('click', () => {
+  if (!selectedSurveyPayload) return;
+  const { survey, responses } = selectedSurveyPayload;
+  const headers = ['الاسم الظاهر', 'اسم المستخدم', 'الوقت', ...survey.questions.map(q => q.title)];
+  const rows = (responses || []).map(r => [
+    r.display_name,
+    r.username,
+    new Date(r.updated_at).toISOString(),
+    ...survey.questions.map(q => {
+      const v = r.answers[q.id];
+      return Array.isArray(v) ? v.join(' | ') : (v ?? '');
+    })
+  ]);
+
+  const csvContent = '\uFEFF' + [headers, ...rows]
+    .map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+    .join('\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${survey.id}-responses.csv`;
+  a.click();
+});
+
+// ==================== SURVEY BUILDER ====================
+
+function openBuilder(existingPayload = null) {
+  builderErrorMsg.classList.add('hidden');
+  if (existingPayload) {
+    const s = existingPayload.survey;
+    editingSurveyId = s.id;
+    builderModalTitle.textContent = `تعديل الاستبيان: ${s.title}`;
+    templatesBar.classList.add('hidden');
+    bTitle.value = s.title;
+    bType.value = s.survey_type;
+    bDesc.value = s.description || '';
+    bDurationPreset.value = '';
+    bDurationLabel.value = s.duration_label || '';
+    bResultsVisibility.value = s.results_visibility;
+    bAllowEdit.checked = s.allow_edit_vote;
+    bAnonymous.checked = s.is_anonymous;
+    builderQuestions = JSON.parse(JSON.stringify(s.questions));
+  } else {
+    editingSurveyId = null;
+    builderModalTitle.textContent = 'إنشاء استبيان جديد';
+    templatesBar.classList.remove('hidden');
+    bTitle.value = '';
+    bType.value = 'full_survey';
+    bDesc.value = '';
+    bDurationPreset.value = '24h';
+    bDurationLabel.value = '';
+    bCustomEndWrapper.classList.add('hidden');
+    bResultsVisibility.value = 'always';
+    bAllowEdit.checked = false;
+    bAnonymous.checked = false;
+    builderQuestions = [
+      { id: 'q1', type: 'single_choice', title: '', required: true, options: ['الخيار الأول', 'الخيار الثاني'] }
+    ];
+  }
+  renderBuilderQuestions();
+  builderModal.classList.remove('hidden');
+}
+
+openNewSurveyBtn.addEventListener('click', () => openBuilder(null));
+btnEditSurvey.addEventListener('click', () => {
+  if (selectedSurveyPayload) openBuilder(selectedSurveyPayload);
+});
+closeBuilderBtn.addEventListener('click', () => builderModal.classList.add('hidden'));
+cancelBuilderBtn.addEventListener('click', () => builderModal.classList.add('hidden'));
+
+bDurationPreset.addEventListener('change', () => {
+  bCustomEndWrapper.classList.toggle('hidden', bDurationPreset.value !== 'custom');
+});
+
+// Templates
+document.querySelectorAll('.tpl-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const tpl = btn.dataset.tpl;
+    bType.value = tpl;
+    if (tpl === 'poll') {
+      bTitle.value = 'تصويت سريع: ما هو اختيارك المفضل؟';
+      bDesc.value = 'اختر خيارًا واحدًا فقط قبل انتهاء المهلة.';
+      builderQuestions = [{ id: 'q1', type: 'single_choice', title: 'اختر الخيار الأنسب لك:', required: true, options: ['الخيار الأول', 'الخيار الثاني', 'الخيار الثالث'] }];
+    } else if (tpl === 'yes_no') {
+      bTitle.value = 'استطلاع قرار: هل توافق على المقترح؟';
+      bDesc.value = 'صوّت بنعم أو لا لحسم القرار.';
+      builderQuestions = [{ id: 'q1', type: 'yes_no', title: 'هل توافق على تنفيذ المقترح؟', required: true, options: ['نعم', 'لا'] }];
+    } else if (tpl === 'rating') {
+      bTitle.value = 'تقييم جودة الخدمة / التنظيم';
+      bDesc.value = 'قيّم تجربتك من 1 إلى 5 نجوم.';
+      builderQuestions = [
+        { id: 'q1', type: 'rating', title: 'التقييم العام (من 5 نجوم):', required: true, scaleMax: 5 },
+        { id: 'q2', type: 'text', title: 'ما الذي تقترحه للتحسين؟', required: false }
+      ];
+    } else if (tpl === 'text') {
+      bTitle.value = 'صندوق الآراء والمقترحات';
+      bDesc.value = 'اكتب رأيك أو مقترحك بحرية.';
+      builderQuestions = [{ id: 'q1', type: 'text', title: 'اكتب مقترحك أو ملاحظتك هنا:', required: true }];
+    } else {
+      bTitle.value = 'استبيان شامل متعدد الأسئلة';
+      bDesc.value = 'استبيان متكامل يجمع كل أنواع الأسئلة.';
+      builderQuestions = [
+        { id: 'q1', type: 'single_choice', title: 'سؤال اختيار واحد:', required: true, options: ['خيار أ', 'خيار ب'] },
+        { id: 'q2', type: 'multiple_choice', title: 'سؤال اختيار متعدد:', required: true, options: ['نقطة 1', 'نقطة 2', 'نقطة 3'] },
+        { id: 'q3', type: 'yes_no', title: 'سؤال نعم أو لا:', required: true, options: ['نعم', 'لا'] },
+        { id: 'q4', type: 'rating', title: 'سؤال تقييم (1-5):', required: true, scaleMax: 5 },
+        { id: 'q5', type: 'text', title: 'ملاحظات إضافية:', required: false }
+      ];
+    }
+    renderBuilderQuestions();
+  });
+});
+
+// Add question button
+document.querySelectorAll('.add-q-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const qtype = btn.dataset.qtype;
+    const base = {
+      id: 'q_' + Date.now().toString(36).slice(-4),
+      type: qtype,
+      title: '',
+      required: qtype !== 'text'
+    };
+    if (qtype === 'single_choice' || qtype === 'multiple_choice') {
+      base.options = ['خيار 1', 'خيار 2'];
+    } else if (qtype === 'yes_no') {
+      base.options = ['نعم', 'لا'];
+    } else if (qtype === 'rating') {
+      base.scaleMax = 5;
+    }
+    builderQuestions.push(base);
+    renderBuilderQuestions();
+  });
+});
+
+function renderBuilderQuestions() {
+  builderQuestionsList.innerHTML = '';
+  builderQuestions.forEach((q, idx) => {
+    const box = document.createElement('div');
+    box.className = 'bg-slate-900/90 border border-slate-700/80 rounded-xl p-3.5 space-y-2.5';
+
+    let extraHtml = '';
+    if (q.type === 'single_choice' || q.type === 'multiple_choice') {
+      extraHtml = `
+        <div class="space-y-1.5">
+          <div class="text-[11px] text-slate-400 font-bold">الخيارات:</div>
+          ${(q.options || []).map((opt, oIdx) => `
+            <div class="flex items-center gap-1.5">
+              <input type="text" class="q-opt-input flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" data-qidx="${idx}" data-oidx="${oIdx}" value="${escapeHtml(opt)}">
+              <button type="button" class="del-opt-btn text-rose-400 px-1.5" data-qidx="${idx}" data-oidx="${oIdx}">✕</button>
+            </div>
+          `).join('')}
+          <button type="button" class="add-opt-btn text-[11px] text-emerald-400 font-bold" data-qidx="${idx}">+ إضافة خيار</button>
+        </div>
+      `;
+    } else if (q.type === 'rating') {
+      extraHtml = `
+        <div class="flex items-center gap-2 text-[11px]">
+          <span class="text-slate-400">نطاق التقييم:</span>
+          <select class="q-scale-select bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white" data-qidx="${idx}">
+            <option value="5" ${q.scaleMax !== 10 ? 'selected' : ''}>5 نجوم (1 - 5)</option>
+            <option value="10" ${q.scaleMax === 10 ? 'selected' : ''}>مقياس رقمي (1 - 10)</option>
+          </select>
+        </div>
+      `;
+    }
+
+    box.innerHTML = `
+      <div class="flex items-center justify-between gap-2">
+        <span class="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 font-bold text-[11px]">
+          ${idx + 1}. ${Q_TYPE_NAMES[q.type]}
+        </span>
+        <div class="flex items-center gap-2">
+          <label class="flex items-center gap-1 text-[11px] text-slate-300">
+            <input type="checkbox" class="q-req-check accent-emerald-500" data-qidx="${idx}" ${q.required ? 'checked' : ''}> إلزامي
+          </label>
+          <button type="button" class="del-q-btn text-rose-400 hover:text-rose-300 text-xs font-bold" data-qidx="${idx}">حذف</button>
+        </div>
+      </div>
+      <input type="text" class="q-title-input w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white" data-qidx="${idx}" placeholder="اكتب نص السؤال هنا..." value="${escapeHtml(q.title)}">
+      ${extraHtml}
+    `;
+    builderQuestionsList.appendChild(box);
+  });
+
+  // Bind listeners
+  builderQuestionsList.querySelectorAll('.q-title-input').forEach(inp => {
+    inp.addEventListener('input', (e) => {
+      builderQuestions[Number(e.target.dataset.qidx)].title = e.target.value;
+    });
+  });
+  builderQuestionsList.querySelectorAll('.q-req-check').forEach(chk => {
+    chk.addEventListener('change', (e) => {
+      builderQuestions[Number(e.target.dataset.qidx)].required = e.target.checked;
+    });
+  });
+  builderQuestionsList.querySelectorAll('.q-scale-select').forEach(sel => {
+    sel.addEventListener('change', (e) => {
+      builderQuestions[Number(e.target.dataset.qidx)].scaleMax = Number(e.target.value);
+    });
+  });
+  builderQuestionsList.querySelectorAll('.q-opt-input').forEach(inp => {
+    inp.addEventListener('input', (e) => {
+      builderQuestions[Number(e.target.dataset.qidx)].options[Number(e.target.dataset.oidx)] = e.target.value;
+    });
+  });
+  builderQuestionsList.querySelectorAll('.add-opt-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      const q = builderQuestions[Number(e.target.dataset.qidx)];
+      q.options.push(`خيار ${q.options.length + 1}`);
+      renderBuilderQuestions();
+    });
+  });
+  builderQuestionsList.querySelectorAll('.del-opt-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      const q = builderQuestions[Number(e.target.dataset.qidx)];
+      if (q.options.length <= 2) return alert('يجب بقاء خيارين على الأقل');
+      q.options.splice(Number(e.target.dataset.oidx), 1);
+      renderBuilderQuestions();
+    });
+  });
+  builderQuestionsList.querySelectorAll('.del-q-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      if (builderQuestions.length <= 1) return alert('يجب بقاء سؤال واحد على الأقل');
+      builderQuestions.splice(Number(e.target.dataset.qidx), 1);
+      renderBuilderQuestions();
+    });
+  });
+}
+
+saveBuilderBtn.addEventListener('click', async () => {
+  builderErrorMsg.classList.add('hidden');
+  const payload = {
+    title: bTitle.value.trim(),
+    description: bDesc.value.trim(),
+    surveyType: bType.value,
+    resultsVisibility: bResultsVisibility.value,
+    allowEditVote: bAllowEdit.checked,
+    isAnonymous: bAnonymous.checked,
+    questions: builderQuestions
+  };
+
+  if (bDurationPreset.value) {
+    payload.durationPreset = bDurationPreset.value;
+    if (bDurationPreset.value === 'custom') {
+      if (!bCustomEndInput.value) {
+        builderErrorMsg.textContent = 'يرجى تحديد تاريخ وساعة الانتهاء';
+        builderErrorMsg.classList.remove('hidden');
+        return;
+      }
+      payload.customEndsAt = new Date(bCustomEndInput.value).getTime();
+    }
+  }
+  if (bDurationLabel.value.trim()) {
+    payload.durationLabel = bDurationLabel.value.trim();
+  }
+
+  const url = editingSurveyId ? `/api/admin/surveys/${editingSurveyId}` : '/api/admin/surveys';
+  const method = editingSurveyId ? 'PUT' : 'POST';
+
+  try {
+    const res = await fetch(url, { method, headers: adminHeaders(), body: JSON.stringify(payload) });
     const data = await res.json();
     if (!res.ok) {
-      alert(data.error || 'فشل تحديث النتيجة');
-    } else {
-      scoreModal.classList.add('hidden');
+      builderErrorMsg.textContent = data.error || 'تعذر حفظ الاستبيان';
+      builderErrorMsg.classList.remove('hidden');
+      return;
     }
+
+    builderModal.classList.add('hidden');
+    if (data.surveyId) selectedSurveyId = data.surveyId;
+    await loadAdminOverview();
   } catch (err) {
-    alert('خطأ في الاتصال بالخادم');
-  } finally {
-    saveScoreBtn.disabled = false;
+    builderErrorMsg.textContent = 'خطأ في الاتصال بالخادم';
+    builderErrorMsg.classList.remove('hidden');
   }
 });
 
-// Approve List Button
-btnApproveList.addEventListener('click', async () => {
-  if (!confirm('هل أنت متأكد من اعتماد القائمة النهائية وإغلاق التسجيل؟')) return;
-  const res = await fetch('/api/admin/approve-list', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-admin-pin': adminPin },
-    body: JSON.stringify({ tournamentId: currentTournamentId })
+// Socket.io real-time updates
+function initSocket() {
+  socket = io();
+  socket.on('connect', () => {
+    if (selectedSurveyId) {
+      socket.emit('join:admin', { surveyId: selectedSurveyId, token: adminToken });
+    }
   });
-  const data = await res.json();
-  if (!res.ok) alert(data.error || 'فشل اعتماد القائمة');
-});
-
-// Execute Draw Button
-btnExecuteDraw.addEventListener('click', async () => {
-  if (!confirm('هل أنت متأكد من إجراء القرعة العشوائية وبدء البطولة الآن؟ سيظهر جدول المواجهات لجميع المشاركين.')) return;
-  const res = await fetch('/api/admin/execute-draw', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-admin-pin': adminPin },
-    body: JSON.stringify({ tournamentId: currentTournamentId })
+  socket.on('admin:survey:update', (payload) => {
+    if (payload?.survey?.id === selectedSurveyId) {
+      renderSelectedSurvey(payload);
+    }
   });
-  const data = await res.json();
-  if (!res.ok) alert(data.error || 'فشل إجراء القرعة');
-});
-
-// Redraw Button
-btnRedraw.addEventListener('click', async () => {
-  if (!confirm('تحذير: هل أنت متأكد من رغبتك في إعادة سحب القرعة من جديد؟')) return;
-  const res = await fetch('/api/admin/redraw', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-admin-pin': adminPin },
-    body: JSON.stringify({ tournamentId: currentTournamentId })
+  socket.on('surveys:list', (list) => {
+    adminSurveys = list || [];
+    renderSurveysSidebar();
   });
-  const data = await res.json();
-  if (!res.ok) alert(data.error || 'فشل إعادة القرعة');
-});
+}
 
-// Reset Tournament Button
-btnResetTournament.addEventListener('click', async () => {
-  if (!confirm('⚠️ تحذير شديد: سيتم مسح جميع المشاركين والقرعة والنتائج وإعادة البطولة لنقطة الصفر! هل أنت متأكد؟')) return;
-  const res = await fetch('/api/admin/reset', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-admin-pin': adminPin },
-    body: JSON.stringify({ tournamentId: currentTournamentId })
-  });
-  const data = await res.json();
-  if (!res.ok) alert(data.error || 'فشل إعادة الضبط');
-});
-
-// Save Settings Button
-btnSaveSettings.addEventListener('click', async () => {
-  const name = settingName.value.trim();
-  const gameVersion = settingVersion.value.trim();
-  const maxParticipants = settingMax.value;
-  const allowedTeams = settingAllowed.value;
-
-  if (!name || !gameVersion) return alert('يرجى ملء الاسم والإصدار');
-
-  const res = await fetch('/api/admin/update-settings', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-admin-pin': adminPin },
-    body: JSON.stringify({
-      tournamentId: currentTournamentId,
-      name,
-      gameVersion,
-      maxParticipants,
-      allowedTeams
-    })
-  });
-  const data = await res.json();
-  if (res.ok) alert('تم حفظ الإعدادات بنجاح');
-  else alert(data.error || 'فشل الحفظ');
-});
-
-// Add Manual Participant
-btnAddManualParticipant.addEventListener('click', async () => {
-  const name = manualPlayerName.value.trim();
-  const selectedOpt = manualTeamSelect.selectedOptions[0];
-
-  if (!name || !selectedOpt || !selectedOpt.value) {
-    return alert('يرجى إدخال اسم اللاعب واختيار فريق متاح');
-  }
-
-  const res = await fetch('/api/admin/add-participant', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-admin-pin': adminPin },
-    body: JSON.stringify({
-      tournamentId: currentTournamentId,
-      playerName: name,
-      teamId: selectedOpt.value,
-      teamName: selectedOpt.dataset.name,
-      teamType: selectedOpt.dataset.type,
-      teamBadge: selectedOpt.dataset.badge
-    })
-  });
-
-  const data = await res.json();
-  if (res.ok) {
-    manualPlayerName.value = '';
-    manualTeamSelect.value = '';
-  } else {
-    alert(data.error || 'فشل إضافة المشارك');
-  }
-});
+checkStoredAdminToken();
